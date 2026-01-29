@@ -1,0 +1,295 @@
+// Prisma Schema for SimilarBrains Phase 1
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum AuthType {
+  EMAIL
+  PHONE
+  GOOGLE
+}
+
+enum UserRole {
+  USER
+  ADMIN
+  CURATOR
+}
+
+enum MatchStatus {
+  PENDING
+  ACCEPTED
+  REJECTED
+  EXPIRED
+}
+
+enum SparkStatus {
+  PENDING
+  ACCEPTED
+  DECLINED
+}
+
+enum BrainType {
+  VISIONARY
+  BUILDER
+  HUSTLER
+  RESEARCHER
+  CREATIVE
+}
+
+enum MessageType {
+  TEXT
+  SYSTEM
+}
+
+model User {
+  id           String     @id @default(uuid())
+  email        String?    @unique
+  phone        String?    @unique
+  password     String?
+  name         String
+  avatar       String?
+  authType     AuthType   @default(EMAIL)
+  role         UserRole   @default(USER)
+  isActive     Boolean    @default(true)
+  lastActiveAt DateTime?
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  // Relations
+  brainProfile        BrainProfile?
+  brainVector         BrainVector?
+  vaultEntries        BrainVaultEntry[]
+  sentSparks          Spark[]         @relation("SentSparks")
+  receivedSparks      Spark[]         @relation("ReceivedSparks")
+  sentMessages        Message[]
+  chatMemberships     ChatMember[]
+  createdBrainstorms  Brainstorm[]    @relation("CreatedBrainstorms")
+  brainstormMemberships BrainstormMember[]
+  createdTeams        Team[]          @relation("CreatedTeams")
+  teamMemberships     TeamMember[]
+  sentConnections     Connection[]    @relation("SentConnections")
+  receivedConnections Connection[]    @relation("ReceivedConnections")
+
+  @@index([email])
+  @@index([phone])
+  @@index([isActive])
+}
+
+model BrainProfile {
+  id        String    @id @default(uuid())
+  userId    String    @unique
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  brainType   BrainType
+  obsession   String   @db.Text
+  problem     String   @db.Text
+  skills      String[] // Array of skill strings
+  vibeLogic   Int      // 1-10 scale
+  vibeSolo    Int      // 1-10 scale
+  vibeTheory  Int      // 1-10 scale
+
+  qualityScore   Float?
+  lastScannedAt  DateTime?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([userId])
+  @@index([brainType])
+}
+
+model BrainVector {
+  id        String   @id @default(uuid())
+  userId    String   @unique
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  embedding Unsupported("vector(1536)")? // pgvector for OpenAI embeddings
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId])
+}
+
+model BrainVaultEntry {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  rawIdea        String   @db.Text
+  structuredData Json?    // AI-transformed: { problem, solution, market, differentiation }
+  broadcastFlag  Boolean  @default(false)
+  isPublic       Boolean  @default(false)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId])
+  @@index([broadcastFlag])
+}
+
+model Spark {
+  id        String      @id @default(uuid())
+  fromUserId String
+  toUserId   String
+  fromUser   User        @relation("SentSparks", fields: [fromUserId], references: [id], onDelete: Cascade)
+  toUser     User        @relation("ReceivedSparks", fields: [toUserId], references: [id], onDelete: Cascade)
+
+  message String   @db.Text
+  status  SparkStatus @default(PENDING)
+  context Json?    // Additional context: { source, radarScore, etc. }
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([fromUserId, toUserId, createdAt])
+  @@index([fromUserId])
+  @@index([toUserId])
+  @@index([status])
+}
+
+model Connection {
+  id             String       @id @default(uuid())
+  fromUserId     String
+  toUserId       String
+  fromUser       User         @relation("SentConnections", fields: [fromUserId], references: [id], onDelete: Cascade)
+  toUser         User         @relation("ReceivedConnections", fields: [toUserId], references: [id], onDelete: Cascade)
+
+  status         MatchStatus  @default(PENDING)
+  similarityScore Float?      // 0-1
+  matchExplanation Json?      // { semantic, vibe, skills, overall }
+  isCurated      Boolean      @default(false)
+  curatorId      String?      // If manually curated by admin
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([fromUserId, toUserId])
+  @@index([fromUserId])
+  @@index([toUserId])
+  @@index([status])
+}
+
+model Brainstorm {
+  id          String   @id @default(uuid())
+  creatorId   String
+  creator     User     @relation("CreatedBrainstorms", fields: [creatorId], references: [id], onDelete: Cascade)
+
+  topic       String   @db.Text
+  description String?  @db.Text
+  endsAt      DateTime
+
+  isConvertedToTeam Boolean @default(false)
+  convertedToTeamId  String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([creatorId])
+  @@index([endsAt])
+  @@index([isConvertedToTeam])
+}
+
+model BrainstormMember {
+  id           String      @id @default(uuid())
+  brainstormId String
+  userId       String
+  brainstorm   Brainstorm  @relation(fields: [brainstormId], references: [id], onDelete: Cascade)
+  user         User        @relation("BrainstormMembers", fields: [userId], references: [id], onDelete: Cascade)
+
+  joinedAt     DateTime    @default(now())
+
+  @@unique([brainstormId, userId])
+  @@index([brainstormId])
+  @@index([userId])
+}
+
+model Team {
+  id          String   @id @default(uuid())
+  creatorId   String
+  creator     User     @relation("CreatedTeams", fields: [creatorId], references: [id], onDelete: Cascade)
+
+  name        String
+  goal        String   @db.Text
+  description String?  @db.Text
+
+  sourceBrainstormId String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([creatorId])
+  @@index([sourceBrainstormId])
+}
+
+model TeamMember {
+  id        String   @id @default(uuid())
+  teamId    String
+  userId    String
+  team      Team     @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  user      User     @relation("TeamMembers", fields: [userId], references: [id], onDelete: Cascade)
+
+  role      String   @default("member") // "owner", "admin", "member"
+  joinedAt  DateTime @default(now())
+
+  @@unique([teamId, userId])
+  @@index([teamId])
+  @@index([userId])
+}
+
+model Chat {
+  id        String   @id @default(uuid())
+  name      String?
+  isGroup   Boolean  @default(false)
+  type      String   @default("direct") // "direct", "team", "brainstorm"
+
+  relatedId String?  // Team ID or Brainstorm ID for group chats
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  members   ChatMember[]
+  messages  Message[]
+
+  @@index([type])
+  @@index([relatedId])
+}
+
+model ChatMember {
+  id        String   @id @default(uuid())
+  chatId    String
+  userId    String
+  chat      Chat     @relation(fields: [chatId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  lastReadAt DateTime?
+  joinedAt   DateTime @default(now())
+
+  @@unique([chatId, userId])
+  @@index([chatId])
+  @@index([userId])
+}
+
+model Message {
+  id        String      @id @default(uuid())
+  chatId    String
+  senderId  String
+  chat      Chat        @relation(fields: [chatId], references: [id], onDelete: Cascade)
+  sender    User        @relation(fields: [senderId], references: [id], onDelete: Cascade)
+
+  content   String      @db.Text
+  type      MessageType @default(TEXT)
+  metadata  Json?       // Additional data: reactions, replies, etc.
+
+  createdAt DateTime    @default(now())
+  updatedAt DateTime    @updatedAt
+
+  @@index([chatId])
+  @@index([senderId])
+  @@index([createdAt])
+}
